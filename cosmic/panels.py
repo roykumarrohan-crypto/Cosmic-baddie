@@ -8,7 +8,7 @@ from .core import Module, report_error, require
 
 
 async def publish(
-    db, ch, title, actions, dropdown=False, description="Choose an action below."
+    db, ch, title, actions, dropdown=False, description="Choose an action below.", *, emojis=None, columns=5
 ):
     require(1 <= len(actions) <= 25, "Select 1–25 actions.")
     view = d.ui.View(timeout=60)
@@ -26,7 +26,10 @@ async def publish(
         for n, label in enumerate(labels):
             view.add_item(
                 d.ui.Button(
-                    label=label, custom_id=f"ck:{n}", style=d.ButtonStyle.primary
+                    label=None if emojis and emojis.get(label) else label,
+                    emoji=emojis.get(label) if emojis else None,
+                    row=n // columns, custom_id=f"ck:{n}",
+                    style=d.ButtonStyle.secondary if emojis is not None else d.ButtonStyle.primary
                 )
             )
     msg = await ch.send(
@@ -128,6 +131,7 @@ class Panels(Module):
             n = int(i.data["values"][0] if idx == "menu" else idx)
             require(0 <= n < len(data["actions"]))
             path, options = data["actions"][n]
+            options = dict(options)
             command = ctx.command = self.bot.get_command(path)
             require(command and path in self.bot.registry)
             field = options.pop("_ask", None)
