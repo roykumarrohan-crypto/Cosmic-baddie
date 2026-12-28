@@ -24,6 +24,7 @@ async def publish(
     mention=None,
     image=None,
     kind=None,
+    custom_description=None,
 ):
     require(1 <= len(actions) <= 25, "Select 1–25 actions.")
     require(1 <= columns <= 5 and (dropdown or len(actions) <= columns * 5))
@@ -52,6 +53,8 @@ async def publish(
                 candidates.append(int(mid))
         if candidates:
             replace_id = max(candidates)
+            if kind == "ticket" and custom_description is None:
+                custom_description = records[str(replace_id)].get("description")
     view = d.ui.View(timeout=60)
     labels = list(actions)
     if dropdown:
@@ -79,7 +82,9 @@ async def publish(
                     ),
                 )
             )
-    embed = d.Embed(title=title, description=description, color=0x9476FF)
+    embed = d.Embed(
+        title=title, description=custom_description or description, color=0x9476FF
+    )
     if footer:
         embed.set_footer(text=footer)
     if image:
@@ -109,7 +114,15 @@ async def publish(
         "panel",
         msg.id,
         dict(
-            channel=ch.id, actions=list(actions.values()), kind=kind, revision=revision
+            channel=ch.id,
+            actions=list(actions.values()),
+            kind=kind,
+            revision=revision,
+            **(
+                {"description": custom_description}
+                if custom_description is not None
+                else {}
+            ),
         ),
     )
     return msg

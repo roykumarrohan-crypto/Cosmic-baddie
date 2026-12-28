@@ -34,6 +34,12 @@ Use the same database and application as the running bot. Sync the commands befo
 3. Run `/voice publish` in the existing control channel. The **SQS INTERFACE** guide requires Attach Files and Embed Links. Publishing reuses matching application emojis or installs missing sqs_ icons from the bundled pack. Standard emojis appear for failed uploads. Retry publishing after resolving an upload error. Member buttons open a private Discord picker.
 4. The Ban button restricts access to this room only. Permit grants access. Invite sends a room link to a member who already has access. Template accepts save, apply or clear for your per-server limit, bitrate and region. Waiting shows the configured waiting-room roster when visible to you.
 
+### Edit the public ticket description
+
+Run `/ticket panel channel:#support edit:true`. Click **Edit description** on the private preview. The editor starts with the existing text. Paste up to 4,000 characters including headings, emojis, Markdown and blank lines, then submit. The original message, button labels, dropdown options and private ticket destination stay in place. Only the owner and authorized setup administrators can edit.
+
+For a quick change, supply `description` instead of `edit`. For example, `/ticket panel channel:#support description:🎫 **Need help?**\nClick the button below.` accepts literal `\n` for line breaks. This also works when creating a new panel. If several panels share a channel, include `message_id` to select one. Keep layout and parent options out of description-only edits. The bot needs Read Message History to load an existing panel.
+
 ### Permissions
 
 | System | Bot permissions to review |
