@@ -1,0 +1,6 @@
+*
+!main.py
+!requirements.txt
+!cosmic
+!cosmic/*.py
+**/__pycache__/
