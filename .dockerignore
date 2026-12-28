@@ -4,3 +4,5 @@
 !cosmic
 !cosmic/*.py
 **/__pycache__/
+!cosmic/assets/
+!cosmic/assets/*

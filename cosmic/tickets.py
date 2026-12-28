@@ -1,8 +1,80 @@
+import re
+
 import discord as d
 
 from .core import Module, confirm, file, reply, require, trusted
 from .panels import publish
 from .store import now
+
+SUPPORT = """🛠️ **NEED HELP? WE’RE HERE FOR YOU!**
+Welcome to the Side Quest Studio Support Center!
+Have a question, spotted a bug or need to speak with our team?
+Click **support ticket** below to open a private channel with staff.
+
+✨ **What can we help with?**
+• Technical issues and bug reports
+• General questions and assistance
+• Reporting a member
+• Partnerships and collaborations
+• Suggestions and feedback
+• Other inquiries
+
+☑️ **Please note**
+• Keep each issue in one ticket.
+• Include the details we’ll need to help you.
+• Be patient and respectful while our team responds.
+
+Ready? Open a ticket and let’s get it sorted!
+Side Quest Studio • Support Department ♡"""
+
+BUTTONS = {
+    "Claim": ("claim", None),
+    "Close": ("close", None),
+    "Lock": ("lock", None),
+    "Unlock": ("unlock", None),
+    "Add member": ("add", "member"),
+    "Remove member": ("remove", "member"),
+    "Rename": ("rename", "name"),
+    "Transcript": ("transcript", None),
+    "Reopen": ("reopen", None),
+    "Delete": ("delete", None),
+}
+
+
+def parent_for(g, config):
+    if config.get("parent"):
+        parent = g.get_channel(config["parent"])
+        require(
+            isinstance(parent, d.CategoryChannel),
+            "Configured ticket category is missing. Ask staff to update /ticket category.",
+        )
+        return parent
+    matches = [cat for cat in g.categories if cat.name.strip().casefold() == "tickets"]
+    require(
+        len(matches) == 1,
+        "Select a parent with /ticket category or create one Discord category named Tickets.",
+    )
+    return matches[0]
+
+
+async def room_panel(db, room, r, opener):
+    label = "support ticket" if r["category"] == "General support" else r["category"]
+    number = r.get("number")
+    await publish(
+        db,
+        room,
+        label + (f" · #{number}" if number else ""),
+        {
+            title: ["ticket " + path, {"_ask": field} if field else {}]
+            for title, (path, field) in BUTTONS.items()
+        },
+        description="We’ll talk to you soon. Please share the details of your request.",
+        styles={"Delete": d.ButtonStyle.danger},
+        footer="Cosmic ki baddie",
+        mention=opener,
+        kind="room",
+    )
+
 
 DEFAULT = ["General support", "Staff applications", "Member complaints", "Partnerships"]
 
@@ -29,7 +101,7 @@ class Tickets(Module):
             ("categories", "", "List the available support categories"),
             (
                 "panel",
-                "channel:text dropdown?:bool categories?",
+                "channel:text dropdown?:bool categories? parent?:category",
                 "Publish ticket buttons or a menu with optional comma-separated categories",
             ),
             ("open", "category", "Open a private support ticket"),
@@ -39,6 +111,8 @@ class Tickets(Module):
             ("add", "member:member", "Add a participant"),
             ("remove", "member:member", "Remove a participant"),
             ("lock", "", "Pause participant messages"),
+            ("unlock", "", "Restore messaging in a locked ticket"),
+            ("refresh", "", "Update the controls in this ticket"),
             ("reopen", "", "Reopen a ticket"),
             ("transfer", "member:member", "Pass a claim to another staff member"),
             ("close", "", "Close and archive the conversation"),
@@ -87,18 +161,55 @@ class Tickets(Module):
         elif cmd == "panel":
             names = (
                 [x.strip() for x in kw["categories"].split(",")]
-                if kw["categories"]
-                else cats
+                if kw.get("categories")
+                else list(cats)
+                if kw.get("dropdown")
+                else [
+                    next(
+                        (n for n in cats if n.casefold() == "support ticket"),
+                        "General support",
+                    )
+                ]
             )
-            require(all(n in cats for n in names), "Unknown category.")
-            await publish(
-                self.db,
-                kw["channel"],
-                "Side Quest • Support",
-                {n: ["ticket open", {"category": n}] for n in names},
-                kw["dropdown"],
-                "Choose a category to open a private channel with staff.",
+            require(
+                1 <= len(names) <= 25 and all(n in cats for n in names),
+                "Choose 1–25 known categories.",
             )
+            if kw.get("parent"):
+                require(
+                    len(names) == 1,
+                    "Choose one ticket type when setting a destination.",
+                )
+                config = {**cats[names[0]], "parent": kw["parent"].id}
+                if names[0] in DEFAULT and names[0] not in await self.db.items(
+                    g.id, "category"
+                ):
+                    config["use_support"] = True
+                await self.db.put(g.id, "category", names[0], config)
+            single = len(names) == 1 and not kw.get("dropdown")
+            actions = {
+                (
+                    "support ticket"
+                    if single and n.casefold() in ("general support", "support ticket")
+                    else n
+                ): ["ticket open", {"category": n}]
+                for n in names
+            }
+            async with self.bot.locks[g.id]:
+                await publish(
+                    self.db,
+                    kw["channel"],
+                    "Support ticket" if single else "Side Quest Studio • Support",
+                    actions,
+                    kw.get("dropdown"),
+                    SUPPORT.replace(
+                        "**support ticket**", "**" + next(iter(actions)) + "**"
+                    )
+                    if single
+                    else "Choose a category to open a private channel with staff.",
+                    footer="Cosmic ki baddie",
+                    kind="ticket" if single and "support ticket" in actions else None,
+                )
         elif cmd in ("list", "stats"):
             records = await self.db.items(g.id, "ticket")
             if cmd == "list":
@@ -132,6 +243,17 @@ class Tickets(Module):
                         "You already have an active ticket.",
                     )
                 config = cats[category]
+                parent = parent_for(g, config)
+                if config.get("use_support"):
+                    config["staff"] = c.get("staff", {}).get("support", [])
+                last = await self.db.get(g.id, "ticket_sequence", "last", 0)
+                existing = [
+                    int(match[1])
+                    for channel in g.text_channels
+                    if (match := re.fullmatch(r"ticket-(\d{1,5})", channel.name))
+                ]
+                number = max([last, *existing]) + 1
+                await self.db.put(g.id, "ticket_sequence", "last", number)
                 ov = {
                     g.default_role: d.PermissionOverwrite(view_channel=False),
                     g.me: d.PermissionOverwrite(
@@ -150,8 +272,9 @@ class Tickets(Module):
                             read_message_history=True,
                         )
                 room = await g.create_text_channel(
-                    "ticket-" + str(a.id)[-6:],
-                    category=g.get_channel(config["parent"] or 0),
+                    f"ticket-{number}",
+                    category=parent,
+                    topic=f"Cosmic ticket {number} | opener {a.id}",
                     overwrites=ov,
                     reason=category,
                 )
@@ -161,6 +284,7 @@ class Tickets(Module):
                     room.id,
                     dict(
                         owner=a.id,
+                        number=number,
                         category=category,
                         staff=config["staff"],
                         state="open",
@@ -169,16 +293,8 @@ class Tickets(Module):
                         opened=now(),
                     ),
                 )
-                await publish(
-                    self.db,
-                    room,
-                    category,
-                    {
-                        k.title(): ["ticket " + k, {}]
-                        for k in ("claim", "close", "reopen", "transcript")
-                    },
-                    False,
-                    f"Opened by {a.mention}. Describe your request here.",
+                await room_panel(
+                    self.db, room, {"category": category, "number": number}, a
                 )
                 await self.log(
                     g, "tickets", f"Opened {room.mention} • {category} • {a.id}"
@@ -208,6 +324,9 @@ class Tickets(Module):
                     "Ticket changed, retry.",
                 )
                 m = kw.get("member")
+                if cmd == "refresh":
+                    await room_panel(self.db, ch, r, g.get_member(r["owner"]))
+                    return await reply(ctx, "Ticket controls refreshed.")
                 if cmd == "transcript":
                     return await reply(ctx, file=await transcript(ch))
                 if cmd == "delete":
@@ -252,7 +371,17 @@ class Tickets(Module):
                         require(m.id in r["participants"])
                         await ch.set_permissions(m, overwrite=None)
                         r["participants"].remove(m.id)
-                elif cmd in ("lock", "close", "reopen"):
+                elif cmd in ("lock", "close", "reopen", "unlock"):
+                    if cmd == "unlock":
+                        require(
+                            r["state"] == "locked",
+                            "Unlock applies to locked tickets only.",
+                        )
+                    if cmd == "reopen":
+                        require(
+                            r["state"] == "closed",
+                            "Reopen applies to closed tickets only.",
+                        )
                     require(
                         cmd == "reopen" or r["state"] != "closed",
                         "Ticket already closed.",
@@ -264,12 +393,13 @@ class Tickets(Module):
                                 member,
                                 view_channel=True,
                                 read_message_history=True,
-                                send_messages=cmd == "reopen",
+                                send_messages=cmd in ("reopen", "unlock"),
                             )
                     r["state"] = {
                         "lock": "locked",
                         "close": "closed",
                         "reopen": "open",
+                        "unlock": "open",
                     }[cmd]
                     if cmd == "close":
                         log = g.get_channel(c.get("channels", {}).get("tickets") or 0)

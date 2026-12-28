@@ -206,7 +206,7 @@ async def reply(ctx, text=None, private=True, **kwargs):
                     "अभी कुछ नहीं चल रहा।",
                     "Abhi kuch nahi chal raha.",
                 ),
-                "Midnight Interface • updated.": (
+                "SQS INTERFACE • updated.": (
                     "Room updated!",
                     "कमरा अपडेट हो गया।",
                     "Room update ho gaya!",

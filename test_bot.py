@@ -482,3 +482,114 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         await security.on_audit_log_entry_create(entry)
         await security.on_audit_log_entry_create(entry)
         security.act.assert_awaited_once()
+
+    async def test_voice_interface_upgrades_in_place(self):
+        from cosmic.voice import LABELS
+
+        await self.db.put(
+            100,
+            "panel",
+            77,
+            dict(channel=5, actions=[["voice rename", {"_ask": "name"}]]),
+        )
+        self.ch.mention = "<#5>"
+        edit = AsyncMock(return_value=NS(id=77))
+        self.ch.get_partial_message = Mock(return_value=NS(edit=edit))
+        self.b.fetch_application_emojis = AsyncMock(
+            return_value=[d.PartialEmoji(name="lock", id=12345)]
+        )
+
+        def upload(name, image):
+            self.assertEqual(image[0:4], b"\x89PNG")
+            return d.PartialEmoji(name=name, id=12346)
+
+        self.b.create_application_emoji = AsyncMock(side_effect=upload)
+        await self.b.get_cog("Voice").handle(self.ctx, "voice publish", channel=self.ch)
+        self.assertEqual(self.b.create_application_emoji.await_count, 15)
+        payload = edit.await_args.kwargs
+        self.assertEqual(payload["embed"].title, "SQS INTERFACE")
+        self.assertEqual(payload["attachments"][0].filename, "sqs-interface.png")
+        payload["attachments"][0].close()
+        rows = payload["view"].to_components()
+        self.assertEqual([len(r["components"]) for r in rows], [4] * 4)
+        self.assertEqual(
+            [
+                b["emoji"]["name"].removeprefix("sqs_")
+                for r in rows
+                for b in r["components"]
+            ],
+            [v.lower() for v in LABELS],
+        )
+        record = await self.db.get(100, "panel", 77)
+        self.assertEqual(record["actions"][6][0], "voice restrict")
+        self.assertEqual(record["actions"][5][0], "voice invite")
+        self.assertEqual(len(set(p for p, _ in record["actions"])), 16)
+        for p, _ in record["actions"]:
+            self.assertIn(p, self.reg)
+
+    async def test_icon_failure_has_16_fallbacks(self):
+        from cosmic.voice import voice_icons
+
+        self.b.fetch_application_emojis = AsyncMock(
+            side_effect=d.Forbidden(NS(status=403, reason="Denied"), "Denied")
+        )
+        icons, missing = await voice_icons(self.b)
+        self.assertEqual(len(icons), 16)
+        self.assertEqual(len(missing), 16)
+
+    async def test_support_category_and_two_rows(self):
+        g = self.g
+        tickets = self.b.get_cog("Tickets")
+        g.default_role = Mock(id=100)
+        parent = Mock(spec=d.CategoryChannel, id=55)
+        g.text_channels = [NS(name="ticket-2")]
+        g.get_channel = Mock(side_effect=lambda cid: parent if cid == 55 else None)
+        g.create_text_channel = AsyncMock()
+        self.ch.send = AsyncMock(return_value=NS(id=101))
+        await tickets.handle(self.ctx, "ticket panel", channel=self.ch, parent=parent)
+        buttons = self.ch.send.await_args.kwargs["view"].children
+        self.assertEqual([b.label for b in buttons], ["support ticket"])
+        self.assertEqual(buttons[0].style, d.ButtonStyle.primary)
+        room = NS(
+            id=99, guild=g, mention="<#99>", send=AsyncMock(return_value=NS(id=102))
+        )
+        g.create_text_channel.return_value = room
+        self.ctx.author = Mock(id=1, mention="<@1>", guild=g, roles=[])
+        await tickets.handle(self.ctx, "ticket open", category="General support")
+        args = g.create_text_channel.await_args
+        self.assertIs(args.kwargs["category"], parent)
+        self.assertEqual(args.args[0], "ticket-3")
+        self.assertIs(args.kwargs["overwrites"][g.default_role].view_channel, False)
+        payload = room.send.await_args.kwargs
+        self.assertEqual(payload["content"], "<@1>")
+        self.assertEqual(payload["embed"].title, "support ticket · #3")
+        rows = payload["view"].to_components()
+        self.assertEqual([len(r["components"]) for r in rows], [5, 5])
+        self.assertEqual(rows[1]["components"][-1]["style"], 4)
+        for p, _ in (await self.db.get(100, "panel", 102))["actions"]:
+            self.assertIn(p, self.reg)
+        self.ctx.channel = room
+        self.owner.id = 1
+        room.set_permissions = AsyncMock()
+        for action, state in [
+            ("lock", "locked"),
+            ("unlock", "open"),
+            ("close", "closed"),
+            ("reopen", "open"),
+        ]:
+            await tickets.handle(self.ctx, "ticket " + action)
+            self.assertEqual((await self.db.get(g.id, "ticket", 99))["state"], state)
+            if state == "closed":
+                with self.assertRaises(Refused):
+                    await tickets.handle(self.ctx, "ticket unlock")
+
+    async def test_missing_destination_never_creates_uncategorized_ticket(self):
+        from cosmic.tickets import parent_for
+
+        self.g.categories = [NS(name="Tickets")]
+        self.assertIs(parent_for(self.g, {}), self.g.categories[0])
+        with self.assertRaises(Refused):
+            parent_for(self.g, dict(parent=987))
+        self.g.categories.append(NS(name="tickets"))
+        with self.assertRaises(Refused):
+            parent_for(self.g, {})

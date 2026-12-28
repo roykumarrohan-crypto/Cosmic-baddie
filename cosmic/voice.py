@@ -1,3 +1,6 @@
+from pathlib import Path
+from zipfile import ZipFile
+
 import discord as d
 from discord.ext import commands
 
@@ -9,7 +12,8 @@ from .store import now
 CONTROLS = dict(
     bitrate="bitrate:int",
     region="region",
-    template="name",
+    template="preset",
+    invite="member:member",
     chat="",
     waiting="",
     rename="name",
@@ -24,6 +28,34 @@ CONTROLS = dict(
     restrict="member:member",
     disconnect="member:member",
 )
+
+
+ASSETS = Path(__file__).with_name("assets")
+LABELS = "Lock Unlock Hide Unhide Limit Invite Ban Permit Rename Bitrate Region Template Chat Waiting Claim Transfer".split()
+FALLBACK = "🔒 🔓 🙈 👁️ 👥 📨 🚫 ✅ ✏️ 🎧 🌐 📋 💬 🕒 👑 🔁".split()
+
+
+async def voice_icons(bot):
+    # Use only this application's emoji, never server-owned icons.
+    try:
+        existing = {e.name.lower(): e for e in await bot.fetch_application_emojis()}
+    except d.HTTPException:
+        return dict(zip(LABELS, FALLBACK, strict=True)), LABELS
+    icons = {}
+    missing = []
+    with ZipFile(ASSETS / "icons.zip") as pack:
+        for label, fallback in zip(LABELS, FALLBACK, strict=True):
+            key = label.lower()
+            icon = existing.get("sqs_" + key) or existing.get(key)
+            if icon is None:
+                try:
+                    icon = await bot.create_application_emoji(
+                        name="sqs_" + key, image=pack.read(key + ".png")
+                    )
+                except d.HTTPException:
+                    missing.append(label)
+            icons[label] = icon or fallback
+    return icons, missing
 
 
 class Voice(Module):
@@ -52,7 +84,7 @@ class Voice(Module):
             "voice",
             "voice publish",
             "setup",
-            "Publish the SIDE QUEST STUDIO INTERFACE",
+            "Publish the SQS INTERFACE",
             "channel?:text",
         )
         self.add("voice", "voice owner", "", "Show your room owner")
@@ -76,20 +108,39 @@ class Voice(Module):
                 self.cfg(g).get("channels", {}).get("voice") or 0
             )
             require(ch, "Select a text channel.")
-            order = [("Lock","lock","lock"), ("Unlock","unlock","unlock"), ("Hide","hide","hide"), ("Unhide","reveal","unhide"), ("Limit","limit","limit"), ("Invite","permit","invite"), ("Ban","restrict","ban"), ("Permit","permit","permit"), ("Rename","rename","rename"), ("Bitrate","bitrate","bitrate"), ("Region","region","region"), ("Template","template","template"), ("Chat","chat","chat"), ("Waiting","waiting","waiting"), ("Claim","claim","claim"), ("Transfer","transfer","transfer")]
-            icons = {e.name: e for e in await self.bot.fetch_application_emojis()}
-            await publish(
-                self.db,
-                ch,
-                "SIDE QUEST STUDIO INTERFACE",
-                {
-                    label: ["voice " + k, {"_ask": CONTROLS[k].split(":")[0]} if CONTROLS[k] else {}]
-                    for label, k, icon in order
-                },
-                False,
-                "Control your temporary voice channel. Member controls accept numeric IDs.\n\n" + "\n".join(" • ".join(f"{icons[icon]} {label}" if icon in icons else label for label, k, icon in order[i:i+4]) for i in range(0,16,4)),
-                emojis={label: icons.get(icon) for label, k, icon in order}, columns=4,
-            )
+            async with self.bot.locks["voice-panel"]:
+                icons, missing = await voice_icons(self.bot)
+                actions = {}
+                for label in LABELS:
+                    key = label.lower()
+                    command = {"unhide": "reveal", "ban": "restrict"}.get(key, key)
+                    field = CONTROLS[command].split(":")[0]
+                    actions[label] = [
+                        "voice " + command,
+                        {"_ask": field} if field else {},
+                    ]
+                await publish(
+                    self.db,
+                    ch,
+                    "SQS INTERFACE",
+                    actions,
+                    description="Control and customize your private voice channel.\nUse the matching buttons below to manage your room.",
+                    emojis=icons,
+                    columns=4,
+                    image=ASSETS / "guide.png",
+                    kind="voice",
+                    footer="Side Quest Studio • Voice controls",
+                )
+                return await reply(
+                    ctx,
+                    "SQS INTERFACE updated in "
+                    + ch.mention
+                    + (
+                        ". Standard emoji fallback • " + ", ".join(missing)
+                        if missing
+                        else "."
+                    ),
+                )
         else:
             async with self.bot.locks[g.id]:
                 room = a.voice and a.voice.channel
@@ -133,21 +184,82 @@ class Voice(Module):
                         await room.edit(name=kw["name"])
                         r["renamed"] = now()
                     elif cmd == "bitrate":
-                        require(8 <= kw["bitrate"] <= g.bitrate_limit // 1000, "Choose a supported bitrate in kbps.")
+                        require(
+                            8 <= kw["bitrate"] <= g.bitrate_limit // 1000,
+                            "Choose a supported bitrate in kbps.",
+                        )
                         await room.edit(bitrate=kw["bitrate"] * 1000)
                     elif cmd == "region":
                         region = kw["region"].lower().strip()
-                        require(region == "automatic" or region in {"us-east", "us-west", "us-central", "us-south", "europe", "singapore", "india", "japan", "brazil", "sydney", "hongkong", "southafrica", "rotterdam"}, "Choose a supported region or automatic.")
-                        await room.edit(rtc_region=None if region == "automatic" else region)
+                        require(
+                            region == "automatic"
+                            or region
+                            in {
+                                "us-east",
+                                "us-west",
+                                "us-central",
+                                "us-south",
+                                "europe",
+                                "singapore",
+                                "india",
+                                "japan",
+                                "brazil",
+                                "sydney",
+                                "hongkong",
+                                "southafrica",
+                                "rotterdam",
+                            },
+                            "Choose a supported region or automatic.",
+                        )
+                        await room.edit(
+                            rtc_region=None if region == "automatic" else region
+                        )
                     elif cmd == "template":
-                        require(1 <= len(kw["name"]) <= 90 and now() - r.get("renamed", 0) >= 300, "Use a short name and wait five minutes between renames.")
-                        await room.edit(name=kw["name"])
-                        r["renamed"] = now()
+                        op = kw["preset"].strip().lower()
+                        require(
+                            op in ("save", "apply", "clear"),
+                            "Choose save, apply or clear.",
+                        )
+                        if op == "save":
+                            await self.db.put(
+                                g.id,
+                                "voice_template",
+                                a.id,
+                                dict(
+                                    user_limit=room.user_limit,
+                                    bitrate=room.bitrate,
+                                    rtc_region=room.rtc_region,
+                                ),
+                            )
+                        elif op == "clear":
+                            await self.db.delete(g.id, "voice_template", a.id)
+                        else:
+                            saved = await self.db.get(g.id, "voice_template", a.id)
+                            require(saved, "Save a room template first.")
+                            saved["bitrate"] = min(
+                                saved["bitrate"], int(g.bitrate_limit)
+                            )
+                            await room.edit(**saved)
                     elif cmd == "chat":
-                        return await reply(ctx, f"Open the voice channel chat: {room.mention}")
+                        return await reply(
+                            ctx,
+                            f"[Open voice chat](https://discord.com/channels/{g.id}/{room.id})",
+                        )
                     elif cmd == "waiting":
                         waiting = g.get_channel(r.get("waiting") or 0)
-                        return await reply(ctx, f"Waiting room: {waiting.mention}" if waiting else "No waiting room configured.")
+                        require(
+                            waiting and waiting.permissions_for(a).view_channel,
+                            "No accessible waiting room. Configure one with /voice setup.",
+                        )
+                        return await reply(
+                            ctx,
+                            f"{waiting.mention} • "
+                            + (
+                                ", ".join(member.mention for member in waiting.members)
+                                or "Nobody waiting."
+                            )
+                            + "\nUse Permit to grant access.",
+                        )
                     elif cmd == "limit":
                         require(0 <= kw["limit"] <= 99, "Use 0–99.")
                         await room.edit(user_limit=kw["limit"])
@@ -165,8 +277,25 @@ class Voice(Module):
                                 False if cmd == "hide" else r.get("base_view")
                             )
                         await room.set_permissions(g.default_role, overwrite=ov)
+                    elif cmd == "invite":
+                        require(
+                            room.permissions_for(m).view_channel
+                            and room.permissions_for(m).connect,
+                            "Use Permit first to grant access.",
+                        )
+                        key = ("voice_invite", g.id, a.id)
+                        require(
+                            now() - self.last.get(key, 0) >= 60,
+                            "Wait one minute between invites.",
+                        )
+                        self.last[key] = now()
+                        await m.send(
+                            f"{a.display_name} invited you to {room.mention} in {g.name}.\nhttps://discord.com/channels/{g.id}/{room.id}"
+                        )
                     elif cmd == "permit":
-                        await room.set_permissions(m, view_channel=True, connect=True)
+                        ov = room.overwrites_for(m)
+                        ov.view_channel = ov.connect = True
+                        await room.set_permissions(m, overwrite=ov)
                     elif cmd in ("restrict", "disconnect"):
                         if cmd == "disconnect":
                             require(m in room.members, "Member is not in this room.")
@@ -183,7 +312,7 @@ class Voice(Module):
                         await room.set_permissions(previous, overwrite=None)
                     r["previous"] = r["owner"]
                 await self.db.put(g.id, "room", room.id, r)
-        await reply(ctx, "SIDE QUEST STUDIO INTERFACE • updated.")
+        await reply(ctx, "SQS INTERFACE • updated.")
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, m, before, after):
