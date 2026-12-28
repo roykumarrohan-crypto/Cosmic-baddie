@@ -2,7 +2,7 @@ import re
 
 import discord as d
 
-from .core import Module, confirm, file, reply, require, trusted
+from .core import Module, Refused, confirm, file, reply, require, trusted
 from .panels import publish
 from .store import now
 
@@ -26,6 +26,128 @@ Click **support ticket** below to open a private channel with staff.
 
 Ready? Open a ticket and let’s get it sorted!
 Side Quest Studio • Support Department ♡"""
+
+MENU_DESCRIPTION = "Choose a category to open a private channel with staff."
+
+
+def panel_copy(label=None):
+    if label is None:
+        return MENU_DESCRIPTION
+    return SUPPORT.replace("**support ticket**", f"**{label}**")
+
+
+def description_text(value):
+    text = value.replace(r"\n", "\n").replace("\r\n", "\n")
+    require(
+        text.strip() and len(text) <= 4000,
+        "Use 1–4,000 characters for the description.",
+    )
+    return text
+
+
+def public_ticket(record, channel_id):
+    return (
+        record.get("channel") == channel_id
+        and bool(record.get("actions"))
+        and all(path == "ticket open" for path, _ in record["actions"])
+    )
+
+
+async def read_panel(bot, channel, mid):
+    message = await channel.fetch_message(mid)
+    require(
+        message.author.id == bot.user.id and len(message.embeds) == 1,
+        "Choose a support panel published by this bot.",
+    )
+    return message
+
+
+async def update_copy(bot, channel, mid, actor_id, value, expected=None):
+    g = channel.guild
+    async with bot.locks[g.id]:
+        member = g.get_member(actor_id)
+        require(member and trusted(member, bot.store.config(g.id)))
+        record = await bot.store.get(g.id, "panel", mid, {})
+        require(
+            public_ticket(record, channel.id),
+            "This ticket panel is no longer available.",
+        )
+        message = await read_panel(bot, channel, mid)
+        embed = message.embeds[0].copy()
+        if expected is not None:
+            require(
+                expected == (record.get("revision"), embed.description),
+                "This panel changed. Reopen the editor before saving.",
+            )
+        embed.description = description_text(value)
+        # PATCH the embed only. Omitted components keep the original IDs and routing.
+        await message.edit(embed=embed)
+        record["description"] = embed.description
+        await bot.store.put(g.id, "panel", mid, record)
+
+
+class DescriptionModal(d.ui.Modal, title="Edit ticket panel"):
+    def __init__(self, editor):
+        super().__init__(timeout=600)
+        self.editor = editor
+        self.body = d.ui.TextInput(
+            label="Panel description",
+            style=d.TextStyle.paragraph,
+            default=editor.expected[1],
+            max_length=4000,
+            required=True,
+        )
+        self.add_item(self.body)
+
+    async def on_submit(self, i):
+        e = self.editor
+        await i.response.defer(ephemeral=True, thinking=i.message is None)
+        try:
+            require(i.user.id == e.actor_id)
+            await update_copy(
+                e.bot, e.channel, e.mid, e.actor_id, self.body.value, e.expected
+            )
+        except Refused as exc:
+            return await i.followup.send(str(exc), ephemeral=True)
+        except d.HTTPException:
+            return await i.followup.send(
+                "Could not edit the panel. Check the message and bot permissions.",
+                ephemeral=True,
+            )
+        e.stop()
+        if i.message:
+            await i.edit_original_response(
+                content="Ticket description updated.", embed=None, view=None
+            )
+        else:
+            await i.followup.send("Ticket description updated.", ephemeral=True)
+
+
+class DescriptionEditor(d.ui.View):
+    def __init__(self, bot, channel, mid, actor_id, expected):
+        super().__init__(timeout=600)
+        self.bot, self.channel, self.mid, self.actor_id, self.expected = (
+            bot,
+            channel,
+            mid,
+            actor_id,
+            expected,
+        )
+
+    @d.ui.button(label="Edit description", style=d.ButtonStyle.primary)
+    async def edit(self, i, button):
+        g = self.channel.guild
+        member = g.get_member(i.user.id)
+        if (
+            i.user.id != self.actor_id
+            or not member
+            or not trusted(member, self.bot.store.config(g.id))
+        ):
+            return await i.response.send_message(
+                "Only the authorized editor can change this panel.", ephemeral=True
+            )
+        await i.response.send_modal(DescriptionModal(self))
+
 
 BUTTONS = {
     "Claim": ("claim", None),
@@ -101,8 +223,8 @@ class Tickets(Module):
             ("categories", "", "List the available support categories"),
             (
                 "panel",
-                "channel:text dropdown?:bool categories? parent?:category",
-                "Publish ticket buttons or a menu with optional comma-separated categories",
+                "channel:text dropdown?:bool categories? parent?:category description? edit?:bool message_id?",
+                "Publish a ticket panel, set its description or use edit for a multiline editor",
             ),
             ("open", "category", "Open a private support ticket"),
             ("claim", "", "Claim this ticket as category staff"),
@@ -159,6 +281,57 @@ class Tickets(Module):
         elif cmd == "categories":
             return await reply(ctx, "\n".join(cats))
         elif cmd == "panel":
+            channel = kw["channel"]
+            custom = kw.get("description")
+            if custom is not None:
+                custom = description_text(custom)
+            edit = kw.get("edit")
+            target = kw.get("message_id")
+            layout = (
+                kw.get("dropdown") is not None
+                or kw.get("categories")
+                or kw.get("parent")
+            )
+            require(
+                not (layout and (target or edit)),
+                "Edit the description separately from layout or category changes.",
+            )
+            require(
+                not (edit and custom is not None),
+                "Choose edit or supply a description, not both.",
+            )
+            if not layout and (target or edit or custom is not None):
+                records = await self.db.items(g.id, "panel")
+                matches = {
+                    mid: r for mid, r in records.items() if public_ticket(r, channel.id)
+                }
+                if target:
+                    require(
+                        target in matches,
+                        "Choose a ticket panel message ID in the selected channel.",
+                    )
+                elif matches:
+                    require(
+                        len(matches) == 1,
+                        "Multiple ticket panels here. Supply message_id to choose one.",
+                    )
+                    target = next(iter(matches))
+                if target:
+                    mid = int(target)
+                    if custom is not None:
+                        await update_copy(self.bot, channel, mid, a.id, custom)
+                        return await reply(ctx, "Ticket description updated.")
+                    message = await read_panel(self.bot, channel, mid)
+                    embed = message.embeds[0]
+                    expected = (matches[target].get("revision"), embed.description)
+                    editor = DescriptionEditor(self.bot, channel, mid, a.id, expected)
+                    return await reply(
+                        ctx,
+                        "Edit the description below. The buttons and ticket destination will stay the same.",
+                        embed=embed,
+                        view=editor,
+                    )
+                require(not edit, "Publish a ticket panel in this channel first.")
             names = (
                 [x.strip() for x in kw["categories"].split(",")]
                 if kw.get("categories")
@@ -202,11 +375,8 @@ class Tickets(Module):
                     "Support ticket" if single else "Side Quest Studio • Support",
                     actions,
                     kw.get("dropdown"),
-                    SUPPORT.replace(
-                        "**support ticket**", "**" + next(iter(actions)) + "**"
-                    )
-                    if single
-                    else "Choose a category to open a private channel with staff.",
+                    panel_copy(next(iter(actions)) if single else None),
+                    custom_description=custom,
                     footer="Cosmic ki baddie",
                     kind="ticket" if single and "support ticket" in actions else None,
                 )

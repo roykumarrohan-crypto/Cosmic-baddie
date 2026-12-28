@@ -593,3 +593,115 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.g.categories.append(NS(name="tickets"))
         with self.assertRaises(Refused):
             parent_for(self.g, {})
+
+    async def ticket_fixture(self):
+        self.b._connection.user = NS(id=42)
+        self.ch.send = AsyncMock(return_value=NS(id=80))
+        await self.db.put(100, "category", "genral", dict(staff=[7], parent=55))
+        cmd = self.b.get_cog("Tickets")
+        await cmd.handle(self.ctx, "ticket panel", channel=self.ch, categories="genral")
+        message = NS(
+            id=80,
+            author=self.b.user,
+            embeds=[self.ch.send.await_args.kwargs["embed"]],
+            edit=AsyncMock(),
+        )
+        self.ch.fetch_message = AsyncMock(return_value=message)
+        return cmd, message
+
+    async def test_ticket_panel_description_modal(self):
+        cmd, message = await self.ticket_fixture()
+        before = await self.db.get(100, "panel", 80)
+        await cmd.handle(self.ctx, "ticket panel", channel=self.ch, edit=True)
+        editor = self.ctx.send.await_args.kwargs["view"]
+        i = NS(
+            user=self.owner,
+            response=NS(send_modal=AsyncMock(), defer=AsyncMock()),
+            message=message,
+            edit_original_response=AsyncMock(),
+        )
+        await editor.edit.callback(i)
+        form = i.response.send_modal.await_args.args[0]
+        self.assertEqual(form.body.default, message.embeds[0].description)
+        self.assertIn("**genral**", form.body.default)
+        self.assertEqual(form.body.style, d.TextStyle.paragraph)
+        text = "✨ **Need help?**\n\n• Ask our team\n• Report a bug"
+        form.body._value = text
+        await form.on_submit(i)
+        self.assertEqual(set(message.edit.await_args.kwargs), {"embed"})
+        embed = message.edit.await_args.kwargs["embed"]
+        self.assertEqual(embed.description, text)
+        self.assertEqual(embed.footer.text, "Cosmic ki baddie")
+        self.assertEqual(embed.title, "Support ticket")
+        self.assertEqual(
+            await self.db.get(100, "panel", 80), dict(before, description=text)
+        )
+        self.assertEqual((await self.db.get(100, "category", "genral"))["parent"], 55)
+        self.ch.send.assert_awaited_once()
+
+    async def test_panel_permission_and_stale_edit(self):
+        from cosmic.tickets import update_copy
+
+        cmd, message = await self.ticket_fixture()
+        await cmd.handle(self.ctx, "ticket panel", channel=self.ch, edit=True)
+        editor = self.ctx.send.await_args.kwargs["view"]
+        self.g.owner_id = 2
+        with self.assertRaises(Refused):
+            await update_copy(self.b, self.ch, 80, 1, "Changed", editor.expected)
+        self.g.owner_id = 1
+        message.embeds[0].description = "Changed by staff"
+        with self.assertRaises(Refused):
+            await update_copy(self.b, self.ch, 80, 1, "Overwrite", editor.expected)
+        message.edit.assert_not_awaited()
+
+    async def test_ticket_panel_description_direct_and_republish(self):
+        tickets = self.b.get_cog("Tickets")
+        self.ch.send = AsyncMock(return_value=NS(id=99))
+        await tickets.handle(
+            self.ctx, "ticket panel", channel=self.ch, description=r"Hello\nThere"
+        )
+        original = self.ch.send.await_args.kwargs["embed"]
+        self.assertEqual(original.description, "Hello\nThere")
+        edited = AsyncMock(return_value=NS(id=99))
+        self.ch.get_partial_message = Mock(return_value=NS(edit=edited))
+        await tickets.handle(self.ctx, "ticket panel", channel=self.ch)
+        self.assertEqual(edited.await_args.kwargs["embed"].description, "Hello\nThere")
+        self.assertIn("ticket panel", self.b.registry)
+        self.assertEqual(self.b.registry["ticket panel"].perm, "setup")
+
+    async def test_ticket_panel_select_by_id_and_validate(self):
+        cmd, message = await self.ticket_fixture()
+        await self.db.put(
+            100,
+            "panel",
+            81,
+            dict(channel=5, actions=[["ticket open", {"category": "General support"}]]),
+        )
+        await self.db.put(
+            100, "panel", 82, dict(channel=5, actions=[["ticket close", {}]])
+        )
+        await self.db.put(
+            100, "panel", 83, dict(channel=8, actions=[["ticket open", {}]])
+        )
+        for options in (
+            dict(edit=True),
+            dict(message_id="82"),
+            dict(message_id="83"),
+            dict(description=" "),
+            dict(description="x" * 4001),
+            dict(edit=True, description="new"),
+        ):
+            with self.assertRaises(Refused):
+                await cmd.handle(self.ctx, "ticket panel", channel=self.ch, **options)
+        self.ch.fetch_message.assert_not_awaited()
+        await cmd.handle(
+            self.ctx,
+            "ticket panel",
+            channel=self.ch,
+            message_id="80",
+            description="🎫 **Ask away**",
+        )
+        self.ch.fetch_message.assert_awaited_once_with(80)
+        self.assertEqual(
+            message.edit.await_args.kwargs["embed"].description, "🎫 **Ask away**"
+        )

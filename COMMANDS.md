@@ -315,7 +315,7 @@ Usage | Required Discord permission | Description
 `/ticket list` | setup | List active tickets
 `/ticket lock` | Member | Pause participant messages
 `/ticket open <category (str)>` | Member | Open a private support ticket
-`/ticket panel <channel (TextChannel)> [dropdown (bool)] [categories (str)] [parent (CategoryChannel)]` | setup | Publish ticket buttons or a menu with optional comma-separated categories
+`/ticket panel <channel (TextChannel)> [dropdown (bool)] [categories (str)] [parent (CategoryChannel)] [description (str)] [edit (bool)] [message_id (str)]` | setup | Publish a ticket panel, set its description or use edit for a multiline editor
 `/ticket refresh` | Member | Update the controls in this ticket
 `/ticket remove <member (Member)>` | Member | Remove a participant
 `/ticket rename <name (str)>` | Member | Rename this ticket
