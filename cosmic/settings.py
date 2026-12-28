@@ -233,7 +233,7 @@ def suggest(c, registry, position, ids):
         "senior-moderators": "@moderation,@purge",
         "administrators": "role give,role remove,role temporary,role edit,role delete,role create,role bulkadd,role bulkremove",
         "security": "@security",
-        "support": "ticket claim,ticket transfer,ticket unclaim,ticket rename,ticket add,ticket remove,ticket lock,ticket reopen,ticket delete",
+        "support": "ticket claim,ticket transfer,ticket unclaim,ticket rename,ticket add,ticket remove,ticket lock,ticket unlock,ticket refresh,ticket reopen,ticket delete",
         "events": "event create,event cancel,giveaway create,giveaway schedule,giveaway end,giveaway reroll,giveaway cancel",
     }
     if position in presets:

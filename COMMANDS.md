@@ -315,7 +315,8 @@ Usage | Required Discord permission | Description
 `/ticket list` | setup | List active tickets
 `/ticket lock` | Member | Pause participant messages
 `/ticket open <category (str)>` | Member | Open a private support ticket
-`/ticket panel <channel (TextChannel)> [dropdown (bool)] [categories (str)]` | setup | Publish ticket buttons or a menu with optional comma-separated categories
+`/ticket panel <channel (TextChannel)> [dropdown (bool)] [categories (str)] [parent (CategoryChannel)]` | setup | Publish ticket buttons or a menu with optional comma-separated categories
+`/ticket refresh` | Member | Update the controls in this ticket
 `/ticket remove <member (Member)>` | Member | Remove a participant
 `/ticket rename <name (str)>` | Member | Rename this ticket
 `/ticket reopen` | Member | Reopen a ticket
@@ -324,6 +325,7 @@ Usage | Required Discord permission | Description
 `/ticket transfer <member (Member)>` | Member | Pass a claim to another staff member
 `/ticket uncategorize <name (str)>` | setup | Remove a custom category
 `/ticket unclaim` | Member | Release the current claim
+`/ticket unlock` | Member | Restore messaging in a locked ticket
 
 ## Utilities
 
@@ -366,19 +368,25 @@ Usage | Required Discord permission | Description
 
 Usage | Required Discord permission | Description
 ---|---|---
+`/voice bitrate <bitrate (int)>` | Member | Bitrate • manage your current temporary room
+`/voice chat` | Member | Chat • manage your current temporary room
 `/voice claim` | Member | Claim • manage your current temporary room
 `/voice disconnect <member (Member)>` | Member | Disconnect • manage your current temporary room
 `/voice hide` | Member | Hide • manage your current temporary room
 `/voice hubs` | setup | List configured hubs
+`/voice invite <member (Member)>` | Member | Invite • manage your current temporary room
 `/voice limit <limit (int)>` | Member | Limit • manage your current temporary room
 `/voice lock` | Member | Lock • manage your current temporary room
 `/voice owner` | Member | Show your room owner
 `/voice permit <member (Member)>` | Member | Permit • manage your current temporary room
-`/voice publish [channel (TextChannel)]` | setup | Publish the Midnight Interface
+`/voice publish [channel (TextChannel)]` | setup | Publish the SQS INTERFACE
+`/voice region <region (str)>` | Member | Region • manage your current temporary room
 `/voice remove <hub (VoiceChannel)>` | setup | Unregister a voice hub
 `/voice rename <name (str)>` | Member | Rename • manage your current temporary room
 `/voice restrict <member (Member)>` | Member | Restrict • manage your current temporary room
 `/voice reveal` | Member | Reveal • manage your current temporary room
 `/voice setup <hub (VoiceChannel)> [waiting (VoiceChannel)]` | setup | Register a join-to-create hub and optional waiting room
+`/voice template <preset (str)>` | Member | Template • manage your current temporary room
 `/voice transfer <member (Member)>` | Member | Transfer • manage your current temporary room
 `/voice unlock` | Member | Unlock • manage your current temporary room
+`/voice waiting` | Member | Waiting • manage your current temporary room
