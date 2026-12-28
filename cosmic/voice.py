@@ -7,6 +7,11 @@ from .settings import setting
 from .store import now
 
 CONTROLS = dict(
+    bitrate="bitrate:int",
+    region="region",
+    template="name",
+    chat="",
+    waiting="",
     rename="name",
     limit="limit:int",
     lock="",
@@ -47,7 +52,7 @@ class Voice(Module):
             "voice",
             "voice publish",
             "setup",
-            "Publish the Midnight Interface",
+            "Publish the SIDE QUEST STUDIO INTERFACE",
             "channel?:text",
         )
         self.add("voice", "voice owner", "", "Show your room owner")
@@ -71,16 +76,19 @@ class Voice(Module):
                 self.cfg(g).get("channels", {}).get("voice") or 0
             )
             require(ch, "Select a text channel.")
+            order = [("Lock","lock","lock"), ("Unlock","unlock","unlock"), ("Hide","hide","hide"), ("Unhide","reveal","unhide"), ("Limit","limit","limit"), ("Invite","permit","invite"), ("Ban","restrict","ban"), ("Permit","permit","permit"), ("Rename","rename","rename"), ("Bitrate","bitrate","bitrate"), ("Region","region","region"), ("Template","template","template"), ("Chat","chat","chat"), ("Waiting","waiting","waiting"), ("Claim","claim","claim"), ("Transfer","transfer","transfer")]
+            icons = {e.name: e for e in await self.bot.fetch_application_emojis()}
             await publish(
                 self.db,
                 ch,
-                "☾  Midnight Interface",
+                "SIDE QUEST STUDIO INTERFACE",
                 {
-                    k.title(): ["voice " + k, {"_ask": v.split(":")[0]} if v else {}]
-                    for k, v in CONTROLS.items()
+                    label: ["voice " + k, {"_ask": CONTROLS[k].split(":")[0]} if CONTROLS[k] else {}]
+                    for label, k, icon in order
                 },
                 False,
-                "Join a temporary room to manage it. Member controls accept numeric IDs.",
+                "Control your temporary voice channel. Member controls accept numeric IDs.\n\n" + "\n".join(" • ".join(f"{icons[icon]} {label}" if icon in icons else label for label, k, icon in order[i:i+4]) for i in range(0,16,4)),
+                emojis={label: icons.get(icon) for label, k, icon in order}, columns=4,
             )
         else:
             async with self.bot.locks[g.id]:
@@ -124,6 +132,22 @@ class Voice(Module):
                         )
                         await room.edit(name=kw["name"])
                         r["renamed"] = now()
+                    elif cmd == "bitrate":
+                        require(8 <= kw["bitrate"] <= g.bitrate_limit // 1000, "Choose a supported bitrate in kbps.")
+                        await room.edit(bitrate=kw["bitrate"] * 1000)
+                    elif cmd == "region":
+                        region = kw["region"].lower().strip()
+                        require(region == "automatic" or region in {"us-east", "us-west", "us-central", "us-south", "europe", "singapore", "india", "japan", "brazil", "sydney", "hongkong", "southafrica", "rotterdam"}, "Choose a supported region or automatic.")
+                        await room.edit(rtc_region=None if region == "automatic" else region)
+                    elif cmd == "template":
+                        require(1 <= len(kw["name"]) <= 90 and now() - r.get("renamed", 0) >= 300, "Use a short name and wait five minutes between renames.")
+                        await room.edit(name=kw["name"])
+                        r["renamed"] = now()
+                    elif cmd == "chat":
+                        return await reply(ctx, f"Open the voice channel chat: {room.mention}")
+                    elif cmd == "waiting":
+                        waiting = g.get_channel(r.get("waiting") or 0)
+                        return await reply(ctx, f"Waiting room: {waiting.mention}" if waiting else "No waiting room configured.")
                     elif cmd == "limit":
                         require(0 <= kw["limit"] <= 99, "Use 0–99.")
                         await room.edit(user_limit=kw["limit"])
@@ -159,7 +183,7 @@ class Voice(Module):
                         await room.set_permissions(previous, overwrite=None)
                     r["previous"] = r["owner"]
                 await self.db.put(g.id, "room", room.id, r)
-        await reply(ctx, "Midnight Interface • updated.")
+        await reply(ctx, "SIDE QUEST STUDIO INTERFACE • updated.")
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, m, before, after):
