@@ -67,7 +67,7 @@ class Input(d.ui.Modal):
             if self.field == "member":
                 val = i.guild.get_member(int(val))
                 require(val, "Member unavailable.")
-            if self.field == "limit":
+            if self.field in ("limit", "bitrate"):
                 val = int(val)
             self.options[self.field] = val
             await self.command.callback(self.ctx, **self.options)
